@@ -11,6 +11,13 @@
 # Fix2 (2026-12-20): second run got past flox/SDK, then failed with
 # "./gradlew: command not found" - gradlew/wrapper also missing from
 # the web upload. Restore step now covers them too + chmod +x.
+# Fix3 (2026-12-20): third run got Gradle running, then failed
+# configuring ':lsp:java' - that directory is also missing. The web
+# upload clearly dropped many upstream files, so restoring one path
+# per run is hopeless. The restore step now clones the pinned
+# upstream commit and copies in ONLY files missing from this repo
+# (rsync --ignore-existing): existing files - including every Makru
+# change - are never overwritten.
 name: Build Makru debug APK
 
 on:
@@ -29,36 +36,31 @@ jobs:
         with:
           fetch-depth: 0
 
-      # Self-healing for web uploads that skip dot-folders: restore the
-      # flox environments + root marker from the pinned upstream commit
-      # (appdevforall/CodeOnTheGo a63d9c5, this fork's base) if missing.
-      - name: Restore missing build files if needed
+      # Self-completing for partial web uploads: clone the pinned
+      # upstream commit (appdevforall/CodeOnTheGo a63d9c5, this fork's
+      # base) and copy in only the files missing from this repo.
+      # --ignore-existing means Makru's changed/new files always win;
+      # nothing already here is overwritten. Restored files live only
+      # in the runner workspace, they are not committed back.
+      - name: Restore missing upstream files
         run: |
-          base="https://raw.githubusercontent.com/appdevforall/CodeOnTheGo/a63d9c5a38bd99d02020ea1e2b02c61e84c078d8"
-          for f in \
-            flox/base/.flox/.gitignore \
-            flox/base/.flox/env.json \
-            flox/base/.flox/env/manifest.toml \
-            flox/base/.flox/env/manifest.lock \
-            flox/local/.flox/.gitignore \
-            flox/local/.flox/env.json \
-            flox/local/.flox/env/manifest.toml \
-            flox/local/.flox/env/manifest.lock \
-            .androidide_root \
-            gradlew \
-            gradle/wrapper/gradle-wrapper.jar \
-            gradle/wrapper/gradle-wrapper.properties; do
-            if [ ! -f "$f" ]; then
-              echo "Restoring missing $f"
-              mkdir -p "$(dirname "$f")"
-              curl -fsSL "$base/$f" -o "$f"
-            fi
-          done
+          set -euo pipefail
+          tmp="$(mktemp -d)"
+          git init -q "$tmp/up"
+          git -C "$tmp/up" remote add origin https://github.com/appdevforall/CodeOnTheGo.git
+          git -C "$tmp/up" fetch -q --depth 1 origin a63d9c5a38bd99d02020ea1e2b02c61e84c078d8
+          git -C "$tmp/up" checkout -q FETCH_HEAD
+          rsync -a --ignore-existing --exclude=.git \
+            --itemize-changes "$tmp/up/" ./ > "$tmp/restored.log"
+          echo "Restored $(grep -c '^>f' "$tmp/restored.log" || true) missing file(s) from upstream a63d9c5:"
+          grep '^>f' "$tmp/restored.log" | head -50 || true
+          rm -rf "$tmp"
           chmod +x gradlew
           test -f flox/base/.flox/env/manifest.toml
           test -f .androidide_root
           test -x gradlew
           test -f gradle/wrapper/gradle-wrapper.jar
+          test -d lsp/java
 
       - name: Set up JDK 21
         uses: actions/setup-java@v4
