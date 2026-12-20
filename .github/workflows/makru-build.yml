@@ -18,6 +18,17 @@
 # upstream commit and copies in ONLY files missing from this repo
 # (rsync --ignore-existing): existing files - including every Makru
 # change - are never overwritten.
+# Fix6 (2026-12-20): fix5 APK installed and Storage permission
+# granted, but onboarding setup blocked on "Assets file
+# 'assets-arm64-v8a.zip' not found. Copy it to
+# /storage/emulated/0/Download". Debug builds do NOT embed assets:
+# SplitAssetsInstaller reads assets-<arch>.zip from the phone's
+# Download folder. Upstream debug CI is self-hosted with assets
+# pre-downloaded, and in CI (GITHUB_ACTIONS=true) assembleV8Debug
+# does not depend on assetsDownloadDebug. So this workflow now runs
+# assetsDownloadDebug + assembleV8Assets explicitly (skipping the
+# v7 downloads we do not ship) and uploads the assets zip as its
+# own artifact for the phone's Download folder.
 name: Build Makru debug APK
 
 on:
@@ -79,15 +90,31 @@ jobs:
             printf '%s' '{"project_info": {"project_number": "000000000000", "project_id": "makru-placeholder", "storage_bucket": "makru-placeholder.appspot.com"}, "client": [{"client_info": {"mobilesdk_app_id": "1:000000000000:android:0000000000000000000000", "android_client_info": {"package_name": "com.byteloomlabs.makru"}}, "oauth_client": [], "api_key": [{"current_key": "AIzaSyPlaceholderKeyForMakruForkBuildOnly00"}], "services": {"appinvite_service": {"other_platform_oauth_client": []}}}], "configuration_version": "1"}' > app/google-services.json
           fi
 
-      - name: Assemble V8 debug APK
+      # Debug APKs do not embed assets; the phone needs the separate
+      # assets-arm64-v8a.zip in its Download folder (SplitAssetsInstaller).
+      # In CI assembleV8Debug does not depend on assetsDownloadDebug, so
+      # run it explicitly. Skip the armeabi-v7a downloads - we ship v8 only.
+      - name: Assemble V8 debug APK and assets zip
         run: |
-          flox activate -d flox/base -- ./gradlew :app:assembleV8Debug \
+          flox activate -d flox/base -- ./gradlew \
+            :app:assetsDownloadDebug :app:assembleV8Assets :app:assembleV8Debug \
+            -PassetsSkip=assets/android-sdk-armeabi-v7a.zip,assets/bootstrap-armeabi-v7a.zip \
             --no-daemon --max-workers=2 \
             "-Dorg.gradle.jvmargs=-Xmx6g -Dkotlin.daemon.jvm.options=-Xmx4g --add-opens java.base/java.lang=ALL-UNNAMED --add-opens java.base/java.util=ALL-UNNAMED --add-opens java.base/java.io=ALL-UNNAMED"
+          ls -lh app/build/outputs/assets/assets-arm64-v8a.zip
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
           name: Makru-debug-apk
           path: app/build/outputs/apk/**/debug/*.apk
+          if-no-files-found: error
+
+      # Copy this zip (unzipped) into the phone's Download folder as
+      # assets-arm64-v8a.zip, then restart Makru to finish setup.
+      - name: Upload assets zip
+        uses: actions/upload-artifact@v4
+        with:
+          name: Makru-assets-arm64-v8a
+          path: app/build/outputs/assets/assets-arm64-v8a.zip
           if-no-files-found: error
