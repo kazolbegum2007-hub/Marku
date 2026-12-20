@@ -1,9 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
-	<activity
-		android:name="com.byteloomlabs.makru.preview.MakruPreviewActivity"
-		android:exported="false"
-		android:label="Makru Live Preview"
-		android:theme="@android:style/Theme.Material.NoActionBar" />
+	<application>
+		<activity
+			android:name="com.byteloomlabs.makru.preview.MakruPreviewActivity"
+			android:exported="false"
+			android:label="Makru Live Preview"
+			android:theme="@android:style/Theme.Material.NoActionBar" />
+	</application>
 </manifest>
