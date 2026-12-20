@@ -8,6 +8,9 @@
 # root .androidide_root marker the flox hook requires). The restore
 # step below re-fetches exactly those files from the pinned upstream
 # commit this fork is based on, only when they are missing.
+# Fix2 (2026-12-20): second run got past flox/SDK, then failed with
+# "./gradlew: command not found" - gradlew/wrapper also missing from
+# the web upload. Restore step now covers them too + chmod +x.
 name: Build Makru debug APK
 
 on:
@@ -29,7 +32,7 @@ jobs:
       # Self-healing for web uploads that skip dot-folders: restore the
       # flox environments + root marker from the pinned upstream commit
       # (appdevforall/CodeOnTheGo a63d9c5, this fork's base) if missing.
-      - name: Restore flox env if missing
+      - name: Restore missing build files if needed
         run: |
           base="https://raw.githubusercontent.com/appdevforall/CodeOnTheGo/a63d9c5a38bd99d02020ea1e2b02c61e84c078d8"
           for f in \
@@ -41,15 +44,21 @@ jobs:
             flox/local/.flox/env.json \
             flox/local/.flox/env/manifest.toml \
             flox/local/.flox/env/manifest.lock \
-            .androidide_root; do
+            .androidide_root \
+            gradlew \
+            gradle/wrapper/gradle-wrapper.jar \
+            gradle/wrapper/gradle-wrapper.properties; do
             if [ ! -f "$f" ]; then
               echo "Restoring missing $f"
               mkdir -p "$(dirname "$f")"
               curl -fsSL "$base/$f" -o "$f"
             fi
           done
+          chmod +x gradlew
           test -f flox/base/.flox/env/manifest.toml
           test -f .androidide_root
+          test -x gradlew
+          test -f gradle/wrapper/gradle-wrapper.jar
 
       - name: Set up JDK 21
         uses: actions/setup-java@v4
