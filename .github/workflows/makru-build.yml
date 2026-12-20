@@ -1,0 +1,53 @@
+# Makru debug build (ByteLoom Labs), step 1.
+# Based on upstream Code on the Go CI facts: JDK 21, flox toolchain,
+# :app:assembleV8Debug. app/google-services.json is a committed
+# placeholder (no Firebase project, no secret needed).
+# This workflow has NOT been run yet; first run happens on the
+# user's own GitHub repo.
+name: Build Makru debug APK
+
+on:
+  workflow_dispatch: {}
+  push:
+    branches: [stage, main]
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    env:
+      INCLUDE_LLAMA_ASSETS: "false"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Install Flox
+        uses: flox/install-flox-action@v2
+
+      # google-services.json is gitignored upstream; write the Makru
+      # placeholder if it is not already there (no secret needed).
+      - name: Ensure placeholder google-services.json
+        run: |
+          if [ ! -f app/google-services.json ]; then
+            printf '%s' '{"project_info": {"project_number": "000000000000", "project_id": "makru-placeholder", "storage_bucket": "makru-placeholder.appspot.com"}, "client": [{"client_info": {"mobilesdk_app_id": "1:000000000000:android:0000000000000000000000", "android_client_info": {"package_name": "com.byteloomlabs.makru"}}, "oauth_client": [], "api_key": [{"current_key": "AIzaSyPlaceholderKeyForMakruForkBuildOnly00"}], "services": {"appinvite_service": {"other_platform_oauth_client": []}}}], "configuration_version": "1"}' > app/google-services.json
+          fi
+
+      - name: Assemble V8 debug APK
+        run: |
+          flox activate -d flox/base -- ./gradlew :app:assembleV8Debug \
+            --no-daemon --max-workers=2 \
+            "-Dorg.gradle.jvmargs=-Xmx6g -Dkotlin.daemon.jvm.options=-Xmx4g --add-opens java.base/java.lang=ALL-UNNAMED --add-opens java.base/java.util=ALL-UNNAMED --add-opens java.base/java.io=ALL-UNNAMED"
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: Makru-debug-apk
+          path: app/build/outputs/apk/**/debug/*.apk
+          if-no-files-found: error
