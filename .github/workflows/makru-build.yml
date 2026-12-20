@@ -29,7 +29,27 @@
 # assetsDownloadDebug + assembleV8Assets explicitly (skipping the
 # v7 downloads we do not ship) and uploads the assets zip as its
 # own artifact for the phone's Download folder.
+# Fix7 (2026-12-21): phone then said "Missing installation files...
+# corrupt or incomplete". Code audit: assetsDownloadDebug MD5-verifies
+# every download and createAssetsZip throws if any source file is
+# missing, so a produced zip contains all 9 entries the installer
+# expects. The likely failure is the GitHub artifact wrapper: the
+# downloaded Makru-assets-arm64-v8a.zip CONTAINS assets-arm64-v8a.zip,
+# and copying the wrapper to Download gives the installer a zip whose
+# only entry is the inner zip. Fix: verify entries in CI, print
+# size+SHA-256, and upload with archive: false so the artifact
+# downloads as the bare assets-arm64-v8a.zip, no wrapper to unwrap.
 name: Build Makru debug APK
+
+# Fix8 audit (2026-12-21): upload-artifact archive:false only exists in
+# v7+ (v4 silently ignores it and still wraps the zip); bootstrap prefix
+# patch (binaries embed /data/data/org.appdevforall.codeonthego, Makru's
+# applicationId differs); sequential gradle calls (CI assembleV8Assets
+# does not depend on assetsDownloadDebug, task order not guaranteed);
+# short artifact retention (assets zip is 1GB+, storage quota).
+concurrency:
+  group: makru-build-${{ github.ref }}
+  cancel-in-progress: true
 
 on:
   workflow_dispatch: {}
@@ -94,27 +114,99 @@ jobs:
       # assets-arm64-v8a.zip in its Download folder (SplitAssetsInstaller).
       # In CI assembleV8Debug does not depend on assetsDownloadDebug, so
       # run it explicitly. Skip the armeabi-v7a downloads - we ship v8 only.
+      # Sequential on purpose: in CI assembleV8Assets does NOT depend on
+      # assetsDownloadDebug, so one combined invocation has no guaranteed
+      # task order and could zip missing/stale assets.
+      - name: Download assets
+        run: |
+          flox activate -d flox/base -- ./gradlew :app:assetsDownloadDebug \
+            -PassetsSkip=assets/android-sdk-armeabi-v7a.zip,assets/bootstrap-armeabi-v7a.zip \
+            --no-daemon --max-workers=2 \
+            "-Dorg.gradle.jvmargs=-Xmx6g -Dkotlin.daemon.jvm.options=-Xmx4g --add-opens java.base/java.lang=ALL-UNNAMED --add-opens java.base/java.util=ALL-UNNAMED --add-opens java.base/java.io=ALL-UNNAMED"
+
+      # Bootstrap binaries/scripts embed the upstream prefix
+      # /data/data/org.appdevforall.codeonthego/files/usr (shebangs, RPATH,
+      # config). Makru's applicationId is com.byteloomlabs.makru, so that
+      # path does not exist in Makru's sandbox and second-stage would fail.
+      # Same-length binary replace: new id is 6 chars shorter, pad with
+      # slashes (kernel collapses repeated slashes in paths).
+      - name: Patch bootstrap prefix for Makru applicationId
+        run: |
+          python3 - <<'PYEOF'
+          import zipfile, shutil, os
+          src = "assets/bootstrap-arm64-v8a.zip"
+          old = b"/data/data/org.appdevforall.codeonthego"
+          new = b"/data/data/com.byteloomlabs.makru//////"
+          assert len(old) == len(new), (len(old), len(new))
+          total = 0
+          with zipfile.ZipFile(src) as zin, zipfile.ZipFile(src + ".patched", "w") as zout:
+              for info in zin.infolist():
+                  data = zin.read(info.filename)
+                  n = data.count(old)
+                  if n:
+                      data = data.replace(old, new)
+                      total += n
+                  zi = zipfile.ZipInfo(info.filename, info.date_time)
+                  zi.compress_type = info.compress_type
+                  zi.external_attr = info.external_attr
+                  zi.create_system = info.create_system
+                  zi.internal_attr = info.internal_attr
+                  zout.writestr(zi, data)
+          print(f"bootstrap prefix replacements: {total}")
+          assert total > 0, "no upstream prefix found in bootstrap - refusing to ship unpatched"
+          shutil.move(src + ".patched", src)
+          PYEOF
+
       - name: Assemble V8 debug APK and assets zip
         run: |
           flox activate -d flox/base -- ./gradlew \
-            :app:assetsDownloadDebug :app:assembleV8Assets :app:assembleV8Debug \
-            -PassetsSkip=assets/android-sdk-armeabi-v7a.zip,assets/bootstrap-armeabi-v7a.zip \
+            :app:assembleV8Assets :app:assembleV8Debug \
             --no-daemon --max-workers=2 \
             "-Dorg.gradle.jvmargs=-Xmx6g -Dkotlin.daemon.jvm.options=-Xmx4g --add-opens java.base/java.lang=ALL-UNNAMED --add-opens java.base/java.util=ALL-UNNAMED --add-opens java.base/java.io=ALL-UNNAMED"
           ls -lh app/build/outputs/assets/assets-arm64-v8a.zip
 
+      # Installer contract (AssetsInstallationHelper.expectedEntries +
+      # plugin-maven-repo overlay): all 9 entries, non-empty, zip intact.
+      - name: Verify assets zip contents
+        run: |
+          set -euo pipefail
+          zip=app/build/outputs/assets/assets-arm64-v8a.zip
+          unzip -t "$zip" > /dev/null
+          listing="$(unzip -l "$zip")"
+          echo "$listing"
+          missing=""
+          for entry in gradle-9.6.1-bin.zip android-sdk.zip documentation.db \
+              localMvnRepository.zip bootstrap.zip gradle-api-9.6.1.jar.zip \
+              plugin-artifacts.zip plugin-maven-repo.zip core.cgt; do
+            if ! echo "$listing" | grep -Eq "^[[:space:]]*[1-9][0-9]*[[:space:]].*[[:space:]]${entry}$"; then
+              missing="$missing $entry"
+            fi
+          done
+          if [ -n "$missing" ]; then
+            echo "ERROR: assets zip missing/empty entries:$missing"
+            exit 1
+          fi
+          echo "Assets zip verified: all 9 entries present."
+          ls -l "$zip"
+          sha256sum "$zip"
+
       - name: Upload APK
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: Makru-debug-apk
           path: app/build/outputs/apk/**/debug/*.apk
           if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
 
       # Copy this zip (unzipped) into the phone's Download folder as
       # assets-arm64-v8a.zip, then restart Makru to finish setup.
+      # archive: false requires upload-artifact v7+; v4 ignores it.
       - name: Upload assets zip
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
-          name: Makru-assets-arm64-v8a
+          name: assets-arm64-v8a.zip
           path: app/build/outputs/assets/assets-arm64-v8a.zip
           if-no-files-found: error
+          archive: false
+          retention-days: 3

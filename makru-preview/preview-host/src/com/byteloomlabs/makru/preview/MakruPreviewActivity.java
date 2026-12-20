@@ -2,7 +2,9 @@ package com.byteloomlabs.makru.preview;
 
 import android.app.Activity;
 import android.graphics.Bitmap;
+import android.os.Build;
 import android.os.Bundle;
+import android.window.OnBackInvokedDispatcher;
 import android.view.Gravity;
 import android.view.ViewGroup;
 import android.widget.Button;
@@ -80,6 +82,19 @@ public class MakruPreviewActivity extends Activity {
 
 		setContentView(root);
 
+		// App opts into predictive back (enableOnBackInvokedCallback), so on
+		// Android 13+ onBackPressed() is never called; register explicitly
+		// or system Back would finish the preview instead of guest goBack().
+		if (Build.VERSION.SDK_INT >= 33) {
+			getOnBackInvokedDispatcher().registerOnBackInvokedCallback(
+					OnBackInvokedDispatcher.PRIORITY_DEFAULT,
+					() -> {
+						if (preview == null || !preview.goBack()) {
+							finish();
+						}
+					});
+		}
+
 		// Load after layout so the frame has real width/height for density.
 		preview.post(this::loadSampleGuest);
 	}
@@ -138,7 +153,7 @@ public class MakruPreviewActivity extends Activity {
 			try (OutputStream os = new FileOutputStream(out)) {
 				bmp.compress(Bitmap.CompressFormat.PNG, 100, os);
 			}
-			appendLog("Screenshot saved: " + out.getName()
+			appendLog("Screenshot saved: " + out.getAbsolutePath()
 					+ " (" + bmp.getWidth() + "x" + bmp.getHeight() + ")");
 		} catch (Exception e) {
 			appendLog("ERROR screenshot save fail: " + e);
@@ -147,6 +162,11 @@ public class MakruPreviewActivity extends Activity {
 
 	private void appendLog(String message) {
 		runOnUiThread(() -> {
+			// Cap log size so a long session does not slow the UI.
+			CharSequence text = logView.getText();
+			if (text.length() > 20000) {
+				logView.setText(text.subSequence(text.length() - 10000, text.length()));
+			}
 			logView.append(message + "\n");
 			logScroll.post(() -> logScroll.fullScroll(ScrollView.FOCUS_DOWN));
 		});
