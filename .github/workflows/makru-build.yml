@@ -2,8 +2,12 @@
 # Based on upstream Code on the Go CI facts: JDK 21, flox toolchain,
 # :app:assembleV8Debug. app/google-services.json is a committed
 # placeholder (no Firebase project, no secret needed).
-# This workflow has NOT been run yet; first run happens on the
-# user's own GitHub repo.
+# Fix1 (2026-12-20): first run failed with "Did not find an
+# environment in 'flox/base'" because a GitHub web upload skipped
+# the hidden flox/base/.flox + flox/local/.flox folders (and the
+# root .androidide_root marker the flox hook requires). The restore
+# step below re-fetches exactly those files from the pinned upstream
+# commit this fork is based on, only when they are missing.
 name: Build Makru debug APK
 
 on:
@@ -21,6 +25,31 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
+
+      # Self-healing for web uploads that skip dot-folders: restore the
+      # flox environments + root marker from the pinned upstream commit
+      # (appdevforall/CodeOnTheGo a63d9c5, this fork's base) if missing.
+      - name: Restore flox env if missing
+        run: |
+          base="https://raw.githubusercontent.com/appdevforall/CodeOnTheGo/a63d9c5a38bd99d02020ea1e2b02c61e84c078d8"
+          for f in \
+            flox/base/.flox/.gitignore \
+            flox/base/.flox/env.json \
+            flox/base/.flox/env/manifest.toml \
+            flox/base/.flox/env/manifest.lock \
+            flox/local/.flox/.gitignore \
+            flox/local/.flox/env.json \
+            flox/local/.flox/env/manifest.toml \
+            flox/local/.flox/env/manifest.lock \
+            .androidide_root; do
+            if [ ! -f "$f" ]; then
+              echo "Restoring missing $f"
+              mkdir -p "$(dirname "$f")"
+              curl -fsSL "$base/$f" -o "$f"
+            fi
+          done
+          test -f flox/base/.flox/env/manifest.toml
+          test -f .androidide_root
 
       - name: Set up JDK 21
         uses: actions/setup-java@v4
