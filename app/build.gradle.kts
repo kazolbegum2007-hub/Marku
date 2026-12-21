@@ -428,6 +428,7 @@ dependencies {
 
 	// Local projects here
 	implementation(projects.makruPreview)
+	implementation(projects.makruAgent)
 	implementation(projects.actions)
 	implementation(projects.buildInfo)
 	implementation(projects.common)

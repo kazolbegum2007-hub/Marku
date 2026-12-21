@@ -196,6 +196,8 @@ include(
 	":floating-window",
 	// Makru (ByteLoom Labs): live preview engine, step 1.
 	":makru-preview",
+	// Makru (ByteLoom Labs): AI agent, step 2.
+	":makru-agent",
 )
 
 object FDroidConfig {

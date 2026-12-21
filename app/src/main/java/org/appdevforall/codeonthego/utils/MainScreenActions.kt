@@ -3,6 +3,7 @@ package org.appdevforall.codeonthego.utils
 import android.content.Context
 import org.appdevforall.codeonthego.actions.ActionItem
 import org.appdevforall.codeonthego.actions.ActionsRegistry
+import org.appdevforall.codeonthego.actions.main.AgentAction
 import org.appdevforall.codeonthego.actions.main.CloneRepositoryAction
 import org.appdevforall.codeonthego.actions.main.CreateProjectAction
 import org.appdevforall.codeonthego.actions.main.DeleteProjectAction
@@ -27,6 +28,7 @@ object MainScreenActions {
 		registry.registerAction(DeleteProjectAction(context))
 		registry.registerAction(OpenTerminalAction(context))
 		registry.registerAction(LivePreviewAction(context))
+		registry.registerAction(AgentAction(context))
 		registry.registerAction(PreferencesAction(context))
 		registry.registerAction(DonateAction(context))
 		registry.registerAction(DocsAction(context))
